@@ -14,7 +14,7 @@ compression on the part of the network that actually costs compute.
 - [Headline results](#headline-results)
 - [How to read these numbers](#how-to-read-these-numbers)
 - [The model](#the-model)
-- [Parameter accounting: why "half the size" undersells it](#parameter-accounting-why-half-the-size-undersells-it)
+- [Parameter accounting](#parameter-accounting)
 - [Training](#training)
 - [Training dynamics and what the numbers meant](#training-dynamics-and-what-the-numbers-meant)
 - [Evaluation methodology](#evaluation-methodology)
@@ -108,7 +108,7 @@ unchanged.
 
 ---
 
-## Parameter accounting: why "half the size" undersells it
+## Parameter accounting
 
 240M vs 494M is 48.7% — but that number is misleading in the *opposite* direction
 from the retention figures, because a majority of the student is an embedding table
@@ -135,7 +135,7 @@ credits the method for parameters it never touched.
 - embedding lookup is a gather, not a matmul — nearly free at inference;
 - it is the figure a reader familiar with transformer scaling will expect.
 
-Framed correctly: **44.6% of learned skill retained on 29.2% of compute-bearing
+so **44.6% of learned skill retained on 29.2% of compute-bearing
 weights.**
 
 ---
