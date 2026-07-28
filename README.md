@@ -380,3 +380,7 @@ python eval/eval_harness.py --student infer_2 --limit 0
 python eval/eval_harness.py --limit 500 --skip-ppl      # quick pass
 python eval/eval_harness.py --limit 0 --fresh           # ignore all caches
 ```
+
+
+# model weights 
+https://drive.google.com/file/d/12X7496hnGYxnys2ayVtEXpzt6n6Nh1J2/view?usp=sharing
