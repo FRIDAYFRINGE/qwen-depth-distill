@@ -1,0 +1,68 @@
+
+
+{
+  "meta": {
+    "student": "content",
+    "student_params": 240522240,
+    "teacher_params": 494032768,
+    "limit": 0,
+    "ppl_tokens": 1000000,
+    "fineweb_shard": 13,
+    "max_batch_tokens": 4096,
+    "device": "cuda",
+    "runtime_sec": 2782.3
+  },
+  "results": {
+    "ppl": {
+      "wikitext": {
+        "student": 31.000360837667404,
+        "tokens": 297693,
+        "teacher": 14.520652332696207
+      },
+      "fineweb_edu": {
+        "student": 22.942105319776317,
+        "tokens": 998448,
+        "teacher": 15.353194176985275
+      }
+    },
+    "tasks": {
+      "hellaswag": {
+        "student": {
+          "acc": 0.2967536347341167,
+          "acc_norm": 0.32682732523401714,
+          "n": 10042
+        },
+        "teacher": {
+          "acc": 0.40619398526190004,
+          "acc_norm": 0.5216092411870146,
+          "n": 10042
+        }
+      },
+      "arc_easy": {
+        "student": {
+          "acc": 0.5202020202020202,
+          "acc_norm": 0.4675925925925926,
+          "n": 2376
+        },
+        "teacher": {
+          "acc": 0.6460437710437711,
+          "acc_norm": 0.5951178451178452,
+          "n": 2376
+        }
+      },
+      "piqa": {
+        "student": {
+          "acc": 0.6294885745375408,
+          "acc_norm": 0.6202393906420022,
+          "n": 1838
+        },
+        "teacher": {
+          "acc": 0.7023939064200218,
+          "acc_norm": 0.7013057671381937,
+          "n": 1838
+        }
+      }
+    }
+  }
+}
+

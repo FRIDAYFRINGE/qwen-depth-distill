@@ -1,22 +1,19 @@
-import os, pickle
+import os
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+
+
 import time
-import itertools
 import torch
 from torch.utils.data import IterableDataset, DataLoader, get_worker_info
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.optim import AdamW
-from torch.utils.data import  TensorDataset
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from datasets import load_dataset
-from dataclasses import dataclass
 from huggingface_hub import HfApi
-import itertools
 from datasets.distributed import split_dataset_by_node
-from huggingface_hub import login
 import math
-
-
+import contextlib
 
 
 
@@ -28,20 +25,21 @@ DATASET_CONFIG  = "sample-10BT"
 DATASET_SPLIT   = "train"
 
 T         = 2048
-B      = 2
-MAX_TOKENS      = 250_000_000
+B      = 8
+MAX_TOKENS      = 800_000_000
 
 SHUFFLE_BUFFER  = 10_00
 TOK_BATCH       = 1_000
 PREFETCH_FACTOR = 4
 SEED            = 42
 VAL_SHARDS = 1
-VAL_LOSS_STEPS = 20 # batches per eval
 
 NUM_WORKERS     = 0 if os.name == "nt" else 4
 PIN_MEMORY      = torch.cuda.is_available()
-total_batch_size =  131072
 
+
+total_batch_size =  131072
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # model initialization
 student = AutoModelForCausalLM.from_pretrained('qwen/qwen2.5-0.5B', attn_implementation='sdpa')
@@ -70,21 +68,13 @@ print(teacher)
 
 
 
+
 # > tokenizer and batch
 tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
 EOS_ID = tokenizer.eos_token_id
 
 print(f"tokenizer ok | vocab={len(tokenizer)} | eos_id={EOS_ID} | "
       f"num_workers={NUM_WORKERS} | pin_memory={PIN_MEMORY}")
-
-assert total_batch_size % (B * T ) == 0, "make sure total_batch_size is divisible by B * T"
-grad_accum_steps = total_batch_size // (B * T)     # grad accum steps
-print(f"total desired batch size: {total_batch_size}")
-print(f"=> calculated gradient accumulation steps: {grad_accum_steps}")
-
-
-
-
 
 
 def get_train_val_files(val_shards=VAL_SHARDS):
@@ -97,8 +87,8 @@ TRAIN_FILES, VAL_FILES = get_train_val_files()
 
 
 
-# > dataloader
 
+# > dataloader
 class PackedFineWeb(IterableDataset):
     def __init__(self,split = 'train', seq_len=T, max_tokens=MAX_TOKENS,
                  shuffle_buffer=SHUFFLE_BUFFER, tok_batch=TOK_BATCH, seed=SEED):
@@ -175,27 +165,32 @@ def make_loader(split = 'train'):
     return DataLoader(PackedFineWeb(split), **kw)
 
 
-# > train and val loader
-train_loader = make_loader('train')
-val_loader = make_loader('val')
 
 
-# sanity check
-# t0 = time.time()
-# for i, (x, y) in enumerate(itertools.islice(train_loader, 3)):
-#     print(f"batch {i}: x={tuple(x.shape)}  y={tuple(y.shape)}  dtype={x.dtype}")
-# assert (x[:, 1:] == y[:, :-1]).all(), "y must be x shifted by one"
-# print(f"3 batches in {time.time() - t0:.1f}s")
-# print("sample decode:", repr(tokenizer.decode(x[0, :48])))
+assert total_batch_size % (B * T) == 0
+grad_accum_steps = total_batch_size // (B * T)   
+print(f"B={B} | accum={grad_accum_steps} | tokens/step={B*T*grad_accum_steps}")
+
+train_loader = make_loader('train')   
+val_loader   = make_loader('val')
+train_iter   = iter(train_loader)
+
+VAL_BATCHES, VAL_MICRO = 5, 4  
+val_cache = []
+_vit = iter(val_loader)
+for _ in range(VAL_BATCHES):
+    _, y = next(_vit)
+    val_cache.append(y.to(device, non_blocking=True))
+del _vit
+print(f"val cache {sum(v.numel()*v.element_size() for v in val_cache)/2**20:.2f} MB")  # expect ~0.6
 
 
 
 # optimization
-
-max_lr = 3e-4
+max_lr = 1.5e-4
 min_lr = max_lr * 0.1
-max_steps  = 1525
-warmup_steps = 75
+max_steps  = 6100
+warmup_steps = 100
 
 def get_lr(it):
     if it < warmup_steps:
@@ -208,11 +203,6 @@ def get_lr(it):
     return min_lr + coeff * (max_lr - min_lr)
 
 
-
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-# transformers 5.x loads the checkpoint in its native bf16. The student is
-# TRAINED, so its master weights must be fp32 (bf16 rounds away small AdamW
-# updates late in training). Teacher is frozen/inference-only -> keep bf16.
 student.to(device, dtype=torch.float32)
 teacher.to(device, dtype=torch.bfloat16)
 
@@ -232,121 +222,168 @@ print("student dtype:", next(student.parameters()).dtype, "| teacher dtype:", ne
 
 
 
-
-val_loss_steps = 20
-train_iter = iter(train_loader)
-teacher.eval()                      # KD: dropout off
-teacher.requires_grad_(False)       # KD: no grads, no activation graph
-lam = 1.0                           # KD: tune via grad-norm ratio
+teacher.eval()                     
+teacher.requires_grad_(False)       
+lam = 1.0                         
 
 
-# > kd loss
-def kd_losses(s_logits, t_logits, targets):
-    """Returns (ce, kl), both mean-per-token. fp32 softmax for tail precision."""
-    V = s_logits.size(-1)
-    s = s_logits.reshape(-1, V).float()
-    t = t_logits.reshape(-1, V).float()
-    ce = F.cross_entropy(s, targets.reshape(-1))
-    kl = F.kl_div(
-        F.log_softmax(s, dim=-1),          # input  = student log-probs
-        F.log_softmax(t, dim=-1),          # target = teacher log-probs
-        log_target=True,
-        reduction="batchmean",             # mean over tokens -> matches CE scale
-    )
+# > custom kd loss 
+
+_COMPILE = torch.cuda.is_available()
+def _maybe_compile(f):
+    return torch.compile(f, dynamic=False) if _COMPILE else f
+
+def _acc(x):
+    # fp32 accumulation only when input is low-precision; 
+    return torch.float32 if x.dtype in (torch.float16, torch.bfloat16) else x.dtype
+
+@_maybe_compile
+def _fwd_chunk(s_c, t_c, tgt_c):
+    a   = _acc(s_c)
+    lps = F.log_softmax(s_c, -1, dtype=a)
+    lpt = F.log_softmax(t_c, -1, dtype=a)
+    ce  = F.nll_loss(lps, tgt_c, reduction="sum")
+    kl  = torch.sum(lpt.exp() * (lpt - lps))
     return ce, kl
 
+@_maybe_compile
+def _bwd_chunk(s_c, t_c, tgt_c, g_ce, g_kl, N):
+    a  = _acc(s_c)
+    ps = F.softmax(s_c, -1, dtype=a)
+    pt = F.softmax(t_c, -1, dtype=a)
+    d  = (g_ce + g_kl) * ps - g_kl * pt
+    rows = torch.arange(tgt_c.size(0), device=d.device)
+    d[rows, tgt_c] -= g_ce
+    return (d / N).to(s_c.dtype)
+
+class KDLoss(torch.autograd.Function):
+    @staticmethod
+    @torch.amp.custom_fwd(device_type="cuda")
+    def forward(ctx, s, t, tgt, chunk=512):
+        ctx.save_for_backward(s, t, tgt)
+        ctx.chunk = chunk
+        N, ce, kl = s.size(0), 0.0, 0.0
+        for i in range(0, N, chunk):
+            sl = slice(i, i + chunk)
+            c, k = _fwd_chunk(s[sl], t[sl], tgt[sl])
+            ce, kl = ce + c, kl + k
+        return ce / N, kl / N
+
+    @staticmethod
+    @torch.amp.custom_bwd(device_type="cuda")
+    def backward(ctx, g_ce, g_kl):
+        s, t, tgt = ctx.saved_tensors
+        N, g = s.size(0), torch.empty_like(s)
+        for i in range(0, N, ctx.chunk):
+            sl = slice(i, i + ctx.chunk)
+            g[sl] = _bwd_chunk(s[sl], t[sl], tgt[sl], g_ce, g_kl, N)
+        return g, None, None, None
+
+def kd_losses(s_logits, t_logits, targets):
+    V = s_logits.size(-1)
+    return KDLoss.apply(s_logits.reshape(-1, V), t_logits.reshape(-1, V),
+                        targets.reshape(-1))
 
 
-# > mix precion & ahed compiler graph 
+
 torch.set_float32_matmul_precision("high")
-student = torch.compile(student)
+
+student_raw = student # for text gen
+student = torch.compile(student)            
 teacher = torch.compile(teacher)
 
 
-# training loop
 
+# > training loop
+torch.cuda.reset_peak_memory_stats()
 for step in range(max_steps):
 
     if step > 0 and step % 500 == 0:
-        student._orig_mod.save_pretrained(f"{PERSIST_DIR}/step{step}")
+        student_raw.save_pretrained(f"{PERSIST_DIR}/step{step}")
         tokenizer.save_pretrained(f"{PERSIST_DIR}/step{step}")
 
-    t0 = time.time()
-    # validation every 20 steps
-    if step % 20 == 0:
+    # > validation every 50 steps 
+    if step % 50 == 0:
+        optimizer.zero_grad(set_to_none=True)
+        torch.cuda.empty_cache()
         student.eval()
-        val_ce_accum, val_kl_accum = 0.0, 0.0          # KD: track both
-        val_loss_steps = 20
-        val_iter = iter(val_loader)
-        for _ in range(val_loss_steps):
-            _, y = next(val_iter)
-            y = y.to(device,non_blocking =True)
-            x = y[:, :-1]
-            targets = y[:, 1:]
-            with torch.no_grad(), torch.autocast(device_type = 'cuda', dtype = torch.bfloat16):
-                logits = student(x).logits
-                t_logits = teacher(x).logits
-                ce, kl = kd_losses(logits, t_logits, targets)
-                val_ce_accum += ce.item() / val_loss_steps
-                val_kl_accum += kl.item() / val_loss_steps
-        print(f"val ce: {val_ce_accum:.4f} | val kl: {val_kl_accum:.4f} "
-              f"| val total: {val_ce_accum + lam * val_kl_accum:.4f}")
+        val_ce = val_kl = 0.0; n = 0
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            for y in val_cache:
+                for j in range(0, y.size(0), VAL_MICRO):
+                    yb = y[j:j + VAL_MICRO]
+                    x, targets = yb[:, :-1], yb[:, 1:]
+                    ce, kl = kd_losses(student(x).logits, teacher(x).logits, targets)
+                    val_ce += ce.item(); val_kl += kl.item(); n += 1
+                    del ce, kl
+        val_ce /= n; val_kl /= n
+        print(f"val ce: {val_ce:.4f} | val kl: {val_kl:.4f} "
+              f"| val total: {val_ce + lam * val_kl:.4f}")
+        torch.cuda.empty_cache()
 
-    # generation every 25 steps: a text prompt + two math prompts
-    if step % 25 == 0:
-        gen_model = student._orig_mod
-        gen_model.eval()
-        prompts = ["love", "23*34=", "3+83="]
-        n_samples = 2                      
-        for p in prompts:
-            ids = tokenizer.encode(p)
-            xgen = torch.tensor(ids, dtype=torch.long, device=device).unsqueeze(0).repeat(n_samples, 1)
-            start = xgen.size(1)            
-            while xgen.size(1) < start + 32:
-                with torch.no_grad():
-                    logits = gen_model(xgen).logits
-                    next_logits = logits[:, -1, :]
-                    probs = F.softmax(next_logits, dim=-1)
-                    topk_probs, topk_indices = torch.topk(probs, 50, dim=-1)
-                    ix = torch.multinomial(topk_probs, 1)
-                    next_token = torch.gather(topk_indices, -1, ix)
-                    xgen = torch.cat((xgen, next_token), dim=1)
-            for i in range(n_samples):
-                print(f"[{p!r}] sample {i}: {tokenizer.decode(xgen[i].tolist())}")
+    # > generation every 100 steps 
+    if step % 100 == 0:
+        student_raw.eval()
+        for p in ["love", "23*34=", "3+83="]:
+            ids = tokenizer(p, return_tensors="pt").to(device)
+            with torch.no_grad():
+                out = student_raw.generate(**ids, max_new_tokens=32, do_sample=True,
+                                           top_k=50, num_return_sequences=2,
+                                           use_cache=True,
+                                           pad_token_id=tokenizer.eos_token_id)
+            for i, o in enumerate(out):
+                print(f"[{p!r}] sample {i}: {tokenizer.decode(o, skip_special_tokens=True)}")
 
-    # training
+    # > train 
+    t0 = time.time()
     student.train()
     optimizer.zero_grad(set_to_none=True)
-    ce_accum, kl_accum = 0.0, 0.0
-    for micro_step in range(grad_accum_steps):
-        _, y = next(train_iter)
-        y = y.to(device, non_blocking=True)
-        x = y[:, :-1]
-        targets = y[:, 1:]
+    ce_accum = kl_accum = 0.0
 
-        with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-            logits = student(x).logits
-            with torch.no_grad():
-                t_logits = teacher(x).logits
-            ce, kl = kd_losses(logits, t_logits, targets)
-            loss = (ce + lam * kl) / grad_accum_steps
+    profile_this = (step == 5)
+    prof_ctx = (torch.profiler.profile(
+                    activities=[torch.profiler.ProfilerActivity.CUDA])
+                if profile_this else contextlib.nullcontext())
 
-        ce_accum += ce.detach() / grad_accum_steps
-        kl_accum += kl.detach() / grad_accum_steps
-        loss.backward()
-    norm = torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0)  # KD: capture norm
-    lr = get_lr(step)
-    for group in optimizer.param_groups:
-        group['lr'] = lr
-    optimizer.step()
-    if device.type == 'cuda':
+    with prof_ctx as prof:
+        for micro_step in range(grad_accum_steps):
+            try:
+                _, y = next(train_iter)
+            except StopIteration:
+                train_iter = iter(train_loader)
+                _, y = next(train_iter)
+            y = y.to(device, non_blocking=True)
+            x, targets = y[:, :-1], y[:, 1:]
+
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                logits = student(x).logits
+                with torch.no_grad():
+                    t_logits = teacher(x).logits
+                ce, kl = kd_losses(logits, t_logits, targets)
+                loss = (ce + lam * kl) / grad_accum_steps
+
+            ce_accum += ce.detach() / grad_accum_steps
+            kl_accum += kl.detach() / grad_accum_steps
+            loss.backward()
+            del logits, t_logits, ce, kl, loss      # > unpin 
+
+        norm = torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0)
+        lr = get_lr(step)
+        for g in optimizer.param_groups:
+            g['lr'] = lr
+        optimizer.step()
         torch.cuda.synchronize()
-    dt = (time.time() - t0) * 1000
-    tokens_processed = B * T * grad_accum_steps
-    tokens_per_sec = tokens_processed / (dt / 1000)
-    total = ce_accum.item() + lam * kl_accum.item()
-    print(f"step:{step} | ce: {ce_accum.item():.4f} | kl: {kl_accum.item():.4f} "
-          f"| total: {total:.4f} | gnorm: {norm:.3f} | lr {lr:.4e} "
-          f"| time: {dt:.2f}ms | tok/sec: {tokens_per_sec:.2f}")
 
-print(next(student.parameters()).dtype)
+    dt = (time.time() - t0) * 1000
+    tok_s = (B * T * grad_accum_steps) / (dt / 1000)
+    print(f"step:{step} | ce: {ce_accum.item():.4f} | kl: {kl_accum.item():.4f} "
+          f"| total: {ce_accum.item() + lam*kl_accum.item():.4f} | gnorm: {norm:.3f} "
+          f"| lr {lr:.4e} | time: {dt:.2f}ms | tok/sec: {tok_s:.2f}")
+
+    if step % 40 == 0:
+        print(f"  peak alloc: {torch.cuda.max_memory_allocated()/2**30:.2f} GB | "
+              f"reserved: {torch.cuda.max_memory_reserved()/2**30:.2f} GB")
+        torch.cuda.reset_peak_memory_stats()    
+
+    if profile_this:
+        print(prof.key_averages().table(sort_by="cuda_time_total", row_limit=25))
