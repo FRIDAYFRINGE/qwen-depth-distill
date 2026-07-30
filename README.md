@@ -1,4 +1,4 @@
-# Depth-Pruned Qwen2.5-0.5B with Logits-Only Knowledge Distillation
+# Depth-Pruned Qwen2.5-0.5B nowledge Distillation
 
 Qwen2.5-0.5B compressed from 24 transformer layers to 7 by depth pruning, then recovered
 through logits-only knowledge distillation on 799.5M tokens of FineWeb-Edu. Single
