@@ -158,7 +158,7 @@ layercut/
 │   ├── confounds.py                 # Recipe audit + schedule position at crossings
 │   └── make_figure.py               # Regenerates figures/token_efficiency_{light,dark}.png
 ├── logs/<run_id>/                   # Standardized train_logs.csv + val_logs.csv per run
-├── eval/                            # Unified eval reports + legacy/ JSONs
+├── eval/                            # Uniform JSON eval outputs (+ legacy/ JSONs)
 ├── figures/                         # Light and dark PNGs (<topic>_{light,dark}.png)
 └── tests/                           # CPU-safe pytest suite (autograd gradchecks, Muon, pruning, parser)
 ```
@@ -188,7 +188,7 @@ layercut-eval --student-path /workspace/ce_adamw_200m/final --teacher --out eval
 ### Adding a New Experiment Run
 1. **Branch from clean `main`:** `git checkout main && git pull --ff-only && git checkout -b exp/<run_id>` (using `<objective>_<optimizer>_<budget>`).
 2. **Ingest stdout logs:** `python analysis/parse_logs.py raw_run.txt logs/<run_id>` (produces `train_logs.csv` + `val_logs.csv` and flags any missing-step capture gaps).
-3. **Add evaluation JSON/MD** under `eval/<run_id>.{json,md}` (keep `.safetensors` weights on HF Hub / Drive; `.gitignore` blocks binaries).
+3. **Add evaluation JSON/MD** under `eval/<run_id>.json` (keep `.safetensors` weights on HF Hub / Drive; `.gitignore` blocks binaries).
 4. **Re-run analysis & tests:** `python analysis/iso_loss_analysis.py --ce-run <run_id>` and `pytest -v`.
 5. **Commit & fast-forward merge** to `main`, then push.
 

@@ -1,0 +1,58 @@
+{
+  "meta": {
+    "mode": "student_only",
+    "source": "transcribed from Colab T4 eval_student.py stdout (kd_800M.md)",
+    "models": {
+      "student": {
+        "name": "kd_adamw_800m",
+        "original_tag": "content",
+        "params": 240522240,
+        "layers": 7
+      }
+    },
+    "limit": 0,
+    "dtype": "float32",
+    "max_batch_tokens": 4096,
+    "device": "cuda",
+    "runtime_sec": 3724.8
+  },
+  "results": {
+    "student": {
+      "ppl": {
+        "wikitext_lm": {
+          "token_ppl": 24.775,
+          "word_ppl": 44.077,
+          "byte_ppl": 2.03,
+          "bits_per_byte": 1.0214,
+          "tokens": 284651,
+          "docs": 62
+        },
+        "pile_10k": {
+          "token_ppl": 29.186,
+          "word_ppl": 297.542,
+          "byte_ppl": 2.34,
+          "bits_per_byte": 1.2267,
+          "tokens": 15392600,
+          "docs": 10000
+        }
+      },
+      "tasks": {
+        "arc_easy": {
+          "acc": 0.5202,
+          "acc_norm": 0.4676,
+          "n": 2376
+        },
+        "piqa": {
+          "acc": 0.6295,
+          "acc_norm": 0.6202,
+          "n": 1838
+        },
+        "lambada_openai": {
+          "acc": 0.2463,
+          "perplexity": 112.619,
+          "n": 5153
+        }
+      }
+    }
+  }
+}
