@@ -1,0 +1,115 @@
+{
+  "meta": {
+    "mode": "roles_v2",
+    "harness_version": "2026-10-22-vast",
+    "roles": [
+      "student",
+      "teacher"
+    ],
+    "models": {
+      "student": {
+        "name": "ce_muon_200M",
+        "path": "/workspace/looped_qwen_recovery/final",
+        "params": 240522240,
+        "layers": 7
+      },
+      "teacher": {
+        "name": "Qwen2.5-0.5B",
+        "path": "Qwen/Qwen2.5-0.5B",
+        "params": 494032768,
+        "layers": 24
+      }
+    },
+    "limit": 0,
+    "dtype": "float32",
+    "ppl_tokens": 1000000,
+    "fineweb_shard": 13,
+    "max_batch_tokens": 8192,
+    "device": "cuda",
+    "runtime_sec": 742.0
+  },
+  "results": {
+    "student": {
+      "ppl": {
+        "wikitext_lm": {
+          "token_ppl": 47.400800837113444,
+          "word_ppl": 94.74667656744259,
+          "byte_ppl": 2.3422181689193353,
+          "bits_per_byte": 1.2278754637804572,
+          "tokens": 284651,
+          "words": 241335,
+          "bytes": 1290527,
+          "docs": 62
+        },
+        "pile_10k": {
+          "token_ppl": 71.41908364268949,
+          "word_ppl": 1347.9474143486366,
+          "byte_ppl": 2.9323442008550984,
+          "bits_per_byte": 1.5520544580833515,
+          "tokens": 15392600,
+          "words": 9117573,
+          "bytes": 61074719,
+          "docs": 10000
+        }
+      },
+      "tasks": {
+        "arc_easy": {
+          "acc": 0.43223905723905726,
+          "acc_norm": 0.3952020202020202,
+          "n": 2376
+        },
+        "piqa": {
+          "acc": 0.588683351468988,
+          "acc_norm": 0.5723612622415669,
+          "n": 1838
+        },
+        "lambada_openai": {
+          "acc": 0.13196196390452164,
+          "perplexity": 1055.5173929446253,
+          "n": 5153
+        }
+      }
+    },
+    "teacher": {
+      "ppl": {
+        "wikitext_lm": {
+          "token_ppl": 13.852002776157269,
+          "word_ppl": 22.20224519288547,
+          "byte_ppl": 1.7855949523102475,
+          "bits_per_byte": 0.8364048539378548,
+          "tokens": 284651,
+          "words": 241335,
+          "bytes": 1290527,
+          "docs": 62
+        },
+        "pile_10k": {
+          "token_ppl": 10.217099013294648,
+          "word_ppl": 50.58031577823506,
+          "byte_ppl": 1.796303931301319,
+          "bits_per_byte": 0.8450314720635108,
+          "tokens": 15392600,
+          "words": 9117573,
+          "bytes": 61074719,
+          "docs": 10000
+        }
+      },
+      "tasks": {
+        "arc_easy": {
+          "acc": 0.6456228956228957,
+          "acc_norm": 0.5951178451178452,
+          "n": 2376
+        },
+        "piqa": {
+          "acc": 0.7023939064200218,
+          "acc_norm": 0.7013057671381937,
+          "n": 1838
+        },
+        "lambada_openai": {
+          "acc": 0.5249369299437221,
+          "perplexity": 10.567031484564342,
+          "n": 5153
+        }
+      }
+    }
+  }
+}

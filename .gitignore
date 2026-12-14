@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+.venv/
+venv/
+
+# Model weights, datasets & large binary artifacts (host on HF Hub / Drive)
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.arrow
+*.parquet
+*.zip
+*.tar.gz
+final/
+checkpoints/
+weights/
+
+# Analysis caches & notebooks
+_bootstrap_cache*.npz
+*.npz
+.ipynb_checkpoints/
+*.ipynb
+
+# Raw logs & local scratch
+logs.txt
+*.log
+.DS_Store
+Thumbs.db

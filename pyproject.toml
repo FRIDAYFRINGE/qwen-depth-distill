@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "layercut"
+version = "0.2.0"
+description = "Depth-pruned Qwen2.5-0.5B recovery via logits-only knowledge distillation and CE baselines"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.3",
+    "transformers>=4.45",
+    "datasets>=2.20",
+    "huggingface_hub>=0.24",
+    "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+analysis = [
+    "numpy>=1.26",
+    "scipy>=1.12",
+    "matplotlib>=3.8",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+layercut-train-kd = "layercut.train_kd:main"
+layercut-train-ce = "layercut.train_ce:main"
+layercut-eval = "layercut.eval_harness:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "analysis"]
